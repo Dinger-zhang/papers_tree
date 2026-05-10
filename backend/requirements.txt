@@ -1,0 +1,9 @@
+fastapi==0.111.0
+uvicorn[standard]==0.29.0
+celery[redis]==5.4.0
+neo4j==5.21.0
+requests==2.31.0
+openai==1.35.0        # 如果用 OpenAI API
+python-multipart==0.0.9
+pydantic==2.7.1
+pypdf2==3.0.1
