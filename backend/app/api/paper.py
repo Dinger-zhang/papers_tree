@@ -1,6 +1,6 @@
 import tempfile
 import os
-from fastapi import APIRouter, UploadFile, File, BackgroundTasks
+from fastapi import APIRouter, UploadFile, File, BackgroundTasks,HTTPException
 import uuid
 from app.services.parser import process_pdf_pipeline
 from pydantic import BaseModel
@@ -87,3 +87,17 @@ async def manual_submit(data: ManualResultPayload):
         # 不改变任务状态，只记录日志
 
     return {"task_id": task_id, "status": "SUCCESS"}
+
+@router.get("/tree/{paper_title}")
+async def get_paper_tree(paper_title: str):
+    """
+    从 Neo4j 中获取指定论文的分类树。
+    返回格式与 /status 中的 result 字段一致。
+    """
+    try:
+        tree_data = neo4j_client.get_paper_tree(paper_title)
+        return {"status": "SUCCESS", "result": tree_data}
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Internal error: {str(e)}")
