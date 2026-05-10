@@ -5,25 +5,12 @@ import uuid
 from app.services.parser import process_pdf_pipeline
 from pydantic import BaseModel
 from typing import List, Dict, Any
-
-
+from app.services.graph_service import neo4j_client
+import logging
+logger = logging.getLogger(__name__)
 router = APIRouter()
 task_store = {}
 
-# class ManualResult(BaseModel):
-#     paper_title: str
-#     references: List[Dict[str, Any]]   # 每条包含 title, first_author, year
-#     categories: Dict[str, Any]         # {"categories": [...]}
-#
-# @router.post("/manual")
-# async def manual_submit(data: ManualResult):
-#     task_id = str(uuid.uuid4())
-#     task_store[task_id] = {
-#         "status": "SUCCESS",
-#         "result": data.dict(),
-#         "error": None
-#     }
-#     return {"task_id": task_id, "status": "SUCCESS"}
 def run_processing(task_id: str, pdf_path: str):
     try:
         task_store[task_id]["status"] = "PROCESSING"
@@ -87,4 +74,16 @@ async def manual_submit(data: ManualResultPayload):
         "result": data.dict(),
         "error": None
     }
+
+    # 异步写入 Neo4j（避免阻塞响应，可以使用 BackgroundTasks 或直接同步，但数据量小，同步也可）
+    try:
+        neo4j_client.add_paper_tree(
+            paper_title=data.paper_title,
+            categories=data.categories,      # 已经是 dict，包含 "categories" 键
+            references=[ref.dict() for ref in data.references]
+        )
+    except Exception as e:
+        logger.error(f"Failed to write to Neo4j for task {task_id}: {e}", exc_info=True)
+        # 不改变任务状态，只记录日志
+
     return {"task_id": task_id, "status": "SUCCESS"}
