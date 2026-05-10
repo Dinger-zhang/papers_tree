@@ -3,11 +3,27 @@ import os
 from fastapi import APIRouter, UploadFile, File, BackgroundTasks
 import uuid
 from app.services.parser import process_pdf_pipeline
+from pydantic import BaseModel
+from typing import List, Dict, Any
+
 
 router = APIRouter()
 task_store = {}
 
-
+# class ManualResult(BaseModel):
+#     paper_title: str
+#     references: List[Dict[str, Any]]   # 每条包含 title, first_author, year
+#     categories: Dict[str, Any]         # {"categories": [...]}
+#
+# @router.post("/manual")
+# async def manual_submit(data: ManualResult):
+#     task_id = str(uuid.uuid4())
+#     task_store[task_id] = {
+#         "status": "SUCCESS",
+#         "result": data.dict(),
+#         "error": None
+#     }
+#     return {"task_id": task_id, "status": "SUCCESS"}
 def run_processing(task_id: str, pdf_path: str):
     try:
         task_store[task_id]["status"] = "PROCESSING"
@@ -51,3 +67,24 @@ async def get_task_status(task_id: str):
         return {"task_id": task_id, "status": "FAILURE", "error": task["error"]}
     else:
         return {"task_id": task_id, "status": task["status"]}
+
+
+class ReferenceItem(BaseModel):
+    title: str
+    first_author: str
+    year: int
+
+class ManualResultPayload(BaseModel):
+    paper_title: str
+    references: List[ReferenceItem]
+    categories: Dict[str, Any]   # 例如 {"categories": [...]}
+
+@router.post("/manual")
+async def manual_submit(data: ManualResultPayload):
+    task_id = str(uuid.uuid4())
+    task_store[task_id] = {
+        "status": "SUCCESS",
+        "result": data.dict(),
+        "error": None
+    }
+    return {"task_id": task_id, "status": "SUCCESS"}
