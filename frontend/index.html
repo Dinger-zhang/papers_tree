@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>文献分类脉络图</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #f5f7fa;
+            padding: 20px;
+        }
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 16px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.05);
+            overflow: hidden;
+        }
+        .header {
+            background: linear-gradient(135deg, #1e3c72, #2a5298);
+            color: white;
+            padding: 20px 30px;
+        }
+        .header h1 {
+            font-size: 1.8rem;
+            margin-bottom: 10px;
+        }
+        .header p {
+            opacity: 0.9;
+            font-size: 0.9rem;
+        }
+        .controls {
+            padding: 20px 30px;
+            background: #f8fafc;
+            border-bottom: 1px solid #e2e8f0;
+            display: flex;
+            gap: 15px;
+            align-items: flex-end;
+            flex-wrap: wrap;
+        }
+        .input-group {
+            flex: 2;
+            min-width: 250px;
+        }
+        .input-group label {
+            display: block;
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: #334155;
+            margin-bottom: 5px;
+        }
+        .input-group input {
+            width: 100%;
+            padding: 10px 12px;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            font-size: 0.9rem;
+            transition: 0.2s;
+        }
+        .input-group input:focus {
+            outline: none;
+            border-color: #3b82f6;
+            box-shadow: 0 0 0 3px rgba(59,130,246,0.1);
+        }
+        button {
+            background: #3b82f6;
+            color: white;
+            border: none;
+            padding: 10px 24px;
+            border-radius: 8px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: 0.2s;
+            font-size: 0.9rem;
+            height: 42px;
+        }
+        button:hover {
+            background: #2563eb;
+            transform: translateY(-1px);
+        }
+        .status-msg {
+            margin-left: auto;
+            font-size: 0.85rem;
+            color: #16a34a;
+            background: #dcfce7;
+            padding: 5px 12px;
+            border-radius: 20px;
+        }
+        .error-badge {
+            background: #fee2e2;
+            color: #b91c1c;
+        }
+        .graph-container {
+            height: 70vh;
+            min-height: 500px;
+            position: relative;
+            background: #ffffff;
+        }
+        #cy {
+            width: 100%;
+            height: 100%;
+            position: absolute;
+            top: 0;
+            left: 0;
+        }
+        .footer {
+            padding: 15px 30px;
+            background: #f1f5f9;
+            font-size: 0.75rem;
+            color: #475569;
+            border-top: 1px solid #e2e8f0;
+            text-align: center;
+        }
+        @media (max-width: 640px) {
+            .controls { flex-direction: column; align-items: stretch; }
+            .status-msg { margin-left: 0; text-align: center; }
+        }
+    </style>
+    <script src="https://unpkg.com/cytoscape/dist/cytoscape.min.js"></script>
+    <!-- 不再使用 cytoscape-dagre，改用内置布局 -->
+</head>
+<body>
+<div class="container">
+    <div class="header">
+        <h1>📖 多维分类文献脉络图</h1>
+        <p>输入任务ID，可视化论文引用分类树（根论文 → 分类视角 → 被引文献）</p>
+    </div>
+    <div class="controls">
+        <div class="input-group">
+            <label>🔑 Task ID</label>
+            <input type="text" id="taskId" placeholder="例如: 24cd7cce-1215-4c8a-bf7b-cd7d8cef1fec" value="">
+        </div>
+        <button id="loadBtn">🚀 加载图谱</button>
+        <div id="statusMsg" class="status-msg">⚡ 等待输入</div>
+    </div>
+    <div class="graph-container">
+        <div id="cy"></div>
+    </div>
+    <div class="footer">
+        💡 提示：节点可拖拽、缩放。根节点为蓝色，分类为橙色，文献为绿色。引用编号对应参考文献列表顺序。
+    </div>
+</div>
+
+<script>
+    let cy = null;
+    const API_BASE = 'http://localhost:8000/api/paper';
+
+    async function loadGraph() {
+        const taskId = document.getElementById('taskId').value.trim();
+        if (!taskId) {
+            showStatus('请输入 Task ID', 'error');
+            return;
+        }
+
+        showStatus('⏳ 正在请求数据...', 'loading');
+        try {
+            const response = await fetch(`${API_BASE}/status/${taskId}`);
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+            }
+            const data = await response.json();
+            if (data.status !== 'SUCCESS') {
+                throw new Error(data.error || `任务状态为 ${data.status}，尚未完成或失败`);
+            }
+            renderGraph(data.result);
+            showStatus('✅ 渲染成功', 'success');
+        } catch (err) {
+            console.error(err);
+            showStatus(`❌ 错误: ${err.message}`, 'error');
+            if (cy) cy.destroy();
+            const container = document.getElementById('cy');
+            if (container) container.innerHTML = '';
+        }
+    }
+
+    function renderGraph(result) {
+        if (!result.paper_title || !result.categories || !result.categories.categories || !result.references) {
+            throw new Error('返回的数据结构不完整，缺少 paper_title / categories / references');
+        }
+        const categories = result.categories.categories;
+        const references = result.references;
+        const elements = [];
+        const rootId = 'root';
+        elements.push({
+            data: { id: rootId, label: result.paper_title, type: 'root', fullName: result.paper_title }
+        });
+        const addedRefNodes = new Set();
+        categories.forEach((cat, catIdx) => {
+            const catId = `cat_${catIdx}`;
+            elements.push({
+                data: {
+                    id: catId,
+                    label: cat.name,
+                    type: 'category',
+                    description: cat.description || '',
+                    evidence: cat.evidence || ''
+                }
+            });
+            elements.push({ data: { source: rootId, target: catId, label: '分类视角' } });
+            if (Array.isArray(cat.ref_ids)) {
+                cat.ref_ids.forEach(refId => {
+                    const refIndex = refId - 1;
+                    if (refIndex >= 0 && refIndex < references.length) {
+                        const ref = references[refIndex];
+                        const refNodeId = `ref_${refId}`;
+                        if (!addedRefNodes.has(refNodeId)) {
+                            elements.push({
+                                data: {
+                                    id: refNodeId,
+                                    label: `${ref.first_author || '?'} (${ref.year || 'n.d.'})`,
+                                    type: 'reference',
+                                    title: ref.title,
+                                    first_author: ref.first_author,
+                                    year: ref.year,
+                                    refId: refId
+                                }
+                            });
+                            addedRefNodes.add(refNodeId);
+                        }
+                        elements.push({ data: { source: catId, target: refNodeId, label: '引用' } });
+                    } else {
+                        console.warn(`ref_id ${refId} 超出 references 范围 (共 ${references.length} 条)`);
+                    }
+                });
+            }
+        });
+        if (elements.length <= 2) {
+            alert('警告：图谱中几乎没有数据，请检查任务数据是否完整（分类或参考文献为空）');
+        }
+        if (cy) cy.destroy();
+        const container = document.getElementById('cy');
+        container.innerHTML = '';
+        cy = cytoscape({
+            container: container,
+            elements: elements,
+            style: [
+                {
+                    selector: 'node',
+                    style: {
+                        'label': 'data(label)',
+                        'text-valign': 'center',
+                        'text-halign': 'center',
+                        'font-size': '12px',
+                        'width': 'mapData(type, root, 140, reference, 110, 100)',
+                        'height': 'mapData(type, root, 50, reference, 40, 40)',
+                        'border-width': 2,
+                        'border-color': '#ccc',
+                        'background-color': function(ele) {
+                            const type = ele.data('type');
+                            if (type === 'root') return '#2c6e9e';
+                            if (type === 'category') return '#e67e22';
+                            if (type === 'reference') return '#27ae60';
+                            return '#95a5a6';
+                        },
+                        'color': '#fff',
+                        'text-outline-width': 2,
+                        'text-outline-color': 'data(background-color)',
+                        'shape': function(ele) {
+                            const type = ele.data('type');
+                            if (type === 'category') return 'roundrectangle';
+                            return 'ellipse';
+                        }
+                    }
+                },
+                {
+                    selector: 'edge',
+                    style: {
+                        'width': 2,
+                        'line-color': '#aaa',
+                        'target-arrow-color': '#aaa',
+                        'target-arrow-shape': 'triangle',
+                        'curve-style': 'bezier',
+                        'label': 'data(label)',
+                        'font-size': '10px',
+                        'text-rotation': 'autorotate',
+                        'color': '#555'
+                    }
+                },
+                {
+                    selector: 'node:selected',
+                    style: {
+                        'border-width': 4,
+                        'border-color': '#f1c40f',
+                        'shadow-blur': 10
+                    }
+                }
+            ],
+            layout: {
+                name: 'breadthfirst',   // 内置广度优先树布局，适合层次结构
+                roots: '#root',         // 指定根节点
+                directed: true,
+                spacingFactor: 1.5,
+                animate: true,
+                padding: 50,
+                nodeDimensionsIncludeLabels: true,
+                fit: true,
+                rankDir: 'TB',          // 从上到下 (TB = top to bottom)
+                avoidOverlap: true
+            }
+        });
+        // 点击节点显示详细信息
+        cy.on('tap', 'node', (e) => {
+            const node = e.target;
+            const type = node.data('type');
+            let msg = '';
+            if (type === 'category') msg = `分类：${node.data('label')}\n描述：${node.data('description') || '无'}\n证据：${node.data('evidence') || '无'}`;
+            else if (type === 'reference') msg = `文献：${node.data('title') || node.data('label')}\n作者：${node.data('first_author')}\n年份：${node.data('year')}`;
+            else msg = `论文：${node.data('fullName') || node.data('label')}`;
+            alert(msg);
+        });
+        // 自动适配视图
+        cy.fit(50);
+    }
+
+    function showStatus(msg, type) {
+        const el = document.getElementById('statusMsg');
+        el.innerHTML = msg;
+        el.classList.remove('error-badge');
+        if (type === 'error') {
+            el.classList.add('error-badge');
+            el.style.background = '#fee2e2';
+            el.style.color = '#b91c1c';
+        } else if (type === 'success') {
+            el.style.background = '#dcfce7';
+            el.style.color = '#166534';
+        } else if (type === 'loading') {
+            el.style.background = '#fff3cd';
+            el.style.color = '#856404';
+        } else {
+            el.style.background = '#dcfce7';
+            el.style.color = '#16a34a';
+        }
+    }
+
+    document.getElementById('loadBtn').addEventListener('click', loadGraph);
+    document.getElementById('taskId').addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') loadGraph();
+    });
+</script>
+</body>
+</html>
